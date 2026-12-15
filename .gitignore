@@ -1,0 +1,18 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Never accidentally commit real WhatsApp chat exports or audio!
+*.txt
+*.zip
+*.mp3
+*.m4a
+*.wav
+*.ogg
+!README.md
+
+# Local env & OS junk
+.env
+.env.*
+.DS_Store
+Thumbs.db
