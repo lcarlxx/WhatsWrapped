@@ -185,12 +185,13 @@ export function TalkerArcs({ data, copy }: SlideProps) {
 export function WeeklyRhythm({ data, copy }: SlideProps) {
   const pb = usePlayback();
   const progress = useProgress(pb, 750);
+  const ready = pb.atEnd || progress > 0;
   const days = Array.isArray(data?.days) ? data.days : [];
   const ghostDays: string[] = Array.isArray(data?.ghost_days) ? data.ghost_days : [];
   const marathon = data?.marathon;
 
   if (!days.length) throw new MissingData();
-  const maxC = Math.max(1, ...days.map((d: any) => num(d.count) ?? 0));
+  const maxC = Math.max(1, ...days.map((d: any) => num(d.count) ?? num(d.n) ?? 0));
   const loudest = data?.loudest?.day;
   const quietest = data?.quietest?.day;
 
@@ -209,7 +210,12 @@ export function WeeklyRhythm({ data, copy }: SlideProps) {
             <div key={d.day} className={`wk-col ${isPeak ? 'peak' : ''} ${isLow ? 'low' : ''}`}>
               <span className="wk-val">{valLabel}</span>
               <span className="wk-track">
-                <i style={{ transform: `scaleY(${progress * ratio})`, transitionDelay: `${i * 40}ms` }} />
+                <i
+                  style={{
+                    transform: `scaleY(${ready ? ratio : 0})`,
+                    transitionDelay: pb.atEnd ? '0ms' : `${i * 45}ms`,
+                  }}
+                />
               </span>
               <span className="wk-lbl">{d.short ?? String(d.day).slice(0, 3)}</span>
             </div>
