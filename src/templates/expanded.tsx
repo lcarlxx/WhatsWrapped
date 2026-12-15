@@ -200,16 +200,18 @@ export function WeeklyRhythm({ data, copy }: SlideProps) {
 
       <div className="wk-bars" role="img" aria-label={`Messages by weekday. Loudest ${loudest}, quietest ${quietest}.`}>
         {days.map((d: any, i: number) => {
-          const ratio = Math.max(0.08, (d.count ?? 0) / maxC);
+          const cnt = num(d.count) ?? num(d.n) ?? 0;
+          const ratio = Math.max(0.08, cnt / maxC);
           const isPeak = d.day === loudest;
           const isLow = d.day === quietest;
+          const valLabel = cnt >= 1000 ? `${(cnt / 1000).toFixed(1)}k` : fmt(cnt);
           return (
             <div key={d.day} className={`wk-col ${isPeak ? 'peak' : ''} ${isLow ? 'low' : ''}`}>
-              <span className="wk-val">{fmt(Math.round(d.count / 100) / 10)}k</span>
+              <span className="wk-val">{valLabel}</span>
               <span className="wk-track">
                 <i style={{ transform: `scaleY(${progress * ratio})`, transitionDelay: `${i * 40}ms` }} />
               </span>
-              <span className="wk-lbl">{d.short}</span>
+              <span className="wk-lbl">{d.short ?? String(d.day).slice(0, 3)}</span>
             </div>
           );
         })}

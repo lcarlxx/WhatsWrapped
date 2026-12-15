@@ -66,6 +66,7 @@ const RE_WHOLESOME =
 const RE_APOLOGY =
   /\b(i'm sorry|im sorry|my bad|apologize|apologies|forgive me|mb\b|sorry guys|sorry bro|sorry man|i apologize)\b/i;
 
+const DOW_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DOW_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function slugify(name: string): string {
@@ -657,15 +658,58 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
     }
   }
 
-  // Weekly rhythm
-  const dowData = DOW_LABELS.map((day, idx) => ({
-    day,
+  // Weekly rhythm + ghost days + longest nonstop typing marathon (<=10 min gap)
+  const dowData = DOW_LABELS.map((short, idx) => ({
+    day: DOW_FULL[idx],
+    short,
+    count: dowCounts[idx],
     n: dowCounts[idx],
     pct: Number(((dowCounts[idx] / totalUserMsgs) * 100).toFixed(1)),
   }));
-  const loudestDow = dowData.reduce((a, b) => (b.n > a.n ? b : a), dowData[0]);
-  const quietestDow = dowData.reduce((a, b) => (b.n < a.n ? b : a), dowData[0]);
+  const loudestDow = dowData.reduce((a, b) => (b.count > a.count ? b : a), dowData[0]);
+  const quietestDow = dowData.reduce((a, b) => (b.count < a.count ? b : a), dowData[0]);
   const weekendPct = Number((((dowCounts[5] + dowCounts[6]) / totalUserMsgs) * 100).toFixed(1));
+
+  // Ghost days (0 messages between first and last date)
+  const ghostDays: string[] = [];
+  if (activeDaysSorted.length >= 2) {
+    const startUtc = Date.parse(`${activeDaysSorted[0][0]}T00:00:00Z`);
+    const endUtc = Date.parse(`${activeDaysSorted[activeDaysSorted.length - 1][0]}T00:00:00Z`);
+    const totalSpanDays = Math.min(400, Math.round((endUtc - startUtc) / 86_400_000));
+    for (let dOff = 0; dOff <= totalSpanDays; dOff++) {
+      const key = new Date(startUtc + dOff * 86_400_000).toISOString().slice(0, 10);
+      if (!dailyMap.has(key)) ghostDays.push(key);
+    }
+  }
+
+  // Longest nonstop typing marathon (consecutive messages <= 10 min apart)
+  let bestMarStart = 0;
+  let bestMarEnd = 0;
+  let bestMarDur = 0;
+  let curMarStart = 0;
+  for (let i = 1; i < msgs.length; i++) {
+    if (msgs[i].ms - msgs[i - 1].ms <= 10 * 60_000) {
+      const dur = msgs[i].ms - msgs[curMarStart].ms;
+      if (dur > bestMarDur) {
+        bestMarDur = dur;
+        bestMarStart = curMarStart;
+        bestMarEnd = i;
+      }
+    } else {
+      curMarStart = i;
+    }
+  }
+  const marathonData =
+    bestMarDur >= 15 * 60_000
+      ? {
+          duration_min: Math.round(bestMarDur / 60_000),
+          messages: bestMarEnd - bestMarStart + 1,
+          people: new Set(msgs.slice(bestMarStart, bestMarEnd + 1).map((m) => m.sender)).size,
+          date: msgs[bestMarStart].dateKey,
+          start_time: msgs[bestMarStart].ts.slice(11, 16),
+          end_time: msgs[bestMarEnd].ts.slice(11, 16),
+        }
+      : null;
 
   // Clock
   let peakHour = 0;
@@ -921,6 +965,9 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
       loudest: loudestDow,
       quietest: quietestDow,
       weekend_pct: weekendPct,
+      ghost_days: ghostDays,
+      ghost_count: ghostDays.length,
+      marathon: marathonData,
       caption: `${loudestDow.day} is the loudest day (${loudestDow.pct}%), ${quietestDow.day} is the quietest.`,
     },
     {
