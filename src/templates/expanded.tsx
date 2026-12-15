@@ -547,13 +547,17 @@ export function ChatQuirks({ data, copy, ctx, quotesAllowed }: SlideProps) {
           <>
             <span className="section-kicker">Catchphrases</span>
             <div className="quirk-list">
-              {catches.map((c: any, i: number) => (
-                <div key={c.label} className="quirk-row lay" style={useDelay(pb, i * 35)}>
-                  <span className="quirk-k">{c.label}</span>
-                  <span className="quirk-who">top: {c.leader}</span>
-                  <b className="quirk-v">{fmt(c.count)}</b>
-                </div>
-              ))}
+              {catches.map((c: any, i: number) => {
+                const label = c.label ?? c.phrase ?? '';
+                const leader = ctx.byId[c.leader]?.name ?? c.leader ?? '';
+                return (
+                  <div key={`${label}-${i}`} className="quirk-row lay" style={useDelay(pb, i * 35)}>
+                    <span className="quirk-k">{label}</span>
+                    {leader && <span className="quirk-who">top: {leader}</span>}
+                    <b className="quirk-v">{fmt(c.count ?? 0)}</b>
+                  </div>
+                );
+              })}
             </div>
           </>
         )}
@@ -592,7 +596,8 @@ export function ChatQuirks({ data, copy, ctx, quotesAllowed }: SlideProps) {
         <div className="callout-strip">
           <span className="callout-k">Silent habits</span>
           <span className="callout-v">
-            <b>{fmt(micro.question_only ?? 0)}</b> bare &ldquo;?&rdquo; replies · <b>{fmt(micro.edited_total ?? 0)}</b> edits (top: {micro.top_editor} {micro.top_editor_count}×)
+            <b>{fmt(micro.question_only ?? 0)}</b> bare &ldquo;?&rdquo; replies · <b>{fmt(micro.edited_total ?? 0)}</b> edits
+            {micro.top_editor && (micro.top_editor_count ?? 0) > 0 ? ` (top: ${micro.top_editor} ${micro.top_editor_count}×)` : ''}
           </span>
         </div>
 
@@ -600,7 +605,12 @@ export function ChatQuirks({ data, copy, ctx, quotesAllowed }: SlideProps) {
           <div className="callout-strip">
             <span className="callout-k">Machine-gun texting</span>
             <span className="callout-v">
-              <b>{dt.name}</b> averages {dt.avg_per_turn} msgs/turn · <b>{dt.longest_streak_name}</b> once fired {dt.longest_streak} uninterrupted texts
+              <b>{dt.name}</b> averages {dt.avg_per_turn ?? 1} msgs/turn
+              {(dt.longest_streak ?? dt.max_burst) ? (
+                <>
+                  {' '}· <b>{dt.longest_streak_name ?? dt.name}</b> once fired {dt.longest_streak ?? dt.max_burst} uninterrupted texts
+                </>
+              ) : null}
             </span>
           </div>
         )}
@@ -755,8 +765,14 @@ export function ShipSpeed({ data, copy, ctx, quotesAllowed }: SlideProps) {
               {ctx.byId[lead.b] && <Avatar m={ctx.byId[lead.b]} size={44} ring />}
             </div>
             <div className="ship-meta">
-              <b>{lead.a_name} × {lead.b_name}</b>
-              <span>Co-mentioned together {lead.co_mentions} times by the chat</span>
+              <b>
+                {lead.a_name ?? safeName(ctx, lead.a)} × {lead.b_name ?? safeName(ctx, lead.b)}
+              </b>
+              <span>
+                {lead.co_mentions !== undefined
+                  ? `Co-mentioned together ${fmt(lead.co_mentions)} times by the chat`
+                  : `${fmt(lead.count ?? 0)} quick back-and-forth replies${lead.mutual_pct ? ` · ${lead.mutual_pct}% mutual` : ''}`}
+              </span>
             </div>
           </div>
         )}

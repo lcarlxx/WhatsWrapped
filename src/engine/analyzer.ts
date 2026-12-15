@@ -247,6 +247,8 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
   const mLinks = new Map<string, number>();
   const mBursts = new Map<string, number>();
   const mMaxBurst = new Map<string, number>();
+  const mTurns = new Map<string, number>();
+  const mEdited = new Map<string, number>();
   const mLongest = new Map<string, ParsedMessage>();
   const mWordFreq = new Map<string, Map<string, number>>();
   const mEmojiFreq = new Map<string, Map<string, number>>();
@@ -276,6 +278,8 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
     mLinks.set(r.id, 0);
     mBursts.set(r.id, 0);
     mMaxBurst.set(r.id, 1);
+    mTurns.set(r.id, 0);
+    mEdited.set(r.id, 0);
     mWordFreq.set(r.id, new Map());
     mEmojiFreq.set(r.id, new Map());
     mNight.set(r.id, 0);
@@ -323,7 +327,25 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
   const hypeCands: Array<{ score: number; msg: ParsedMessage }> = [];
   const wholesomeCands: Array<{ score: number; msg: ParsedMessage }> = [];
   const apologyCands: ParsedMessage[] = [];
-  const polls: Array<{ question: string; author: string; date: string; options: string[] }> = [];
+  const polls: Array<{
+    question: string;
+    author: string;
+    date: string;
+    total_votes: number;
+    options: Array<{ label: string; votes: number }>;
+  }> = [];
+
+  let questionOnlyCount = 0;
+  let ratioLmao = 0;
+  let ratioLol = 0;
+  let ratioHaha = 0;
+  let ratioYes = 0;
+  let ratioNo = 0;
+  let ratioBro = 0;
+  let ratioBruh = 0;
+  let ratioDude = 0;
+  const bigramFreq = new Map<string, number>();
+  const bigramMember = new Map<string, Map<string, number>>();
 
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
@@ -338,7 +360,10 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
       totalDeleted++;
       mDeleted.set(uid, (mDeleted.get(uid) ?? 0) + 1);
     }
-    if (m.isEdited) totalEdited++;
+    if (m.isEdited) {
+      totalEdited++;
+      mEdited.set(uid, (mEdited.get(uid) ?? 0) + 1);
+    }
     if (m.hasLink) {
       totalLinks++;
       mLinks.set(uid, (mLinks.get(uid) ?? 0) + 1);
@@ -371,7 +396,7 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
     }
     lastDayCloser = m;
 
-    // Burst tracking
+    // Burst & turn tracking
     if (m.sender === curBurstSender && i > 0 && m.ms - msgs[i - 1].ms <= 120_000) {
       curBurstLen++;
       if (curBurstLen === 4) mBursts.set(uid, (mBursts.get(uid) ?? 0) + 1);
@@ -379,26 +404,53 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
     } else {
       curBurstSender = m.sender;
       curBurstLen = 1;
+      mTurns.set(uid, (mTurns.get(uid) ?? 0) + 1);
     }
 
     // Text-based signals
     const text = m.text;
     const isText = !m.isMedia && !m.isDeleted && text.length > 0;
     if (isText) {
+      const trimmed = text.trim();
+      if (/^\?+$/.test(trimmed)) questionOnlyCount++;
       if (text.includes('?')) mQuestions.set(uid, (mQuestions.get(uid) ?? 0) + 1);
       const letters = text.replace(/[^A-Za-z]/g, '');
       if (letters.length >= 8 && letters === letters.toUpperCase()) {
         mCaps.set(uid, (mCaps.get(uid) ?? 0) + 1);
       }
 
+      const lower = text.toLowerCase();
+      if (/\blmao+\b|\blmfao+\b/.test(lower)) ratioLmao++;
+      if (/\blol+\b/.test(lower)) ratioLol++;
+      if (/\b(?:ha){2,}h?\b/.test(lower)) ratioHaha++;
+      if (/\b(?:yes|yeah|yep|yup|yea)\b/.test(lower)) ratioYes++;
+      if (/\b(?:no|nah|nope)\b/.test(lower)) ratioNo++;
+      if (/\bbro\b/.test(lower)) ratioBro++;
+      if (/\bbruh\b/.test(lower)) ratioBruh++;
+      if (/\bdude\b/.test(lower)) ratioDude++;
+
       if (m.isPoll) {
         const pLines = text.split('\n').map((s) => s.trim()).filter(Boolean);
         const q = (pLines[0] ?? '').replace(/^POLL:\s*/i, '').trim();
         const opts = pLines
           .slice(1)
-          .map((l) => l.replace(/^OPTION:\s*/i, '').replace(/\(\d+\s*votes?\)$/i, '').trim())
-          .filter(Boolean);
-        if (q) polls.push({ question: q, author: byId[uid].name, date: m.dateKey, options: opts.slice(0, 4) });
+          .map((l) => {
+            const vm = l.match(/\((\d+)\s*votes?\)\s*$/i);
+            const votes = vm ? Number(vm[1]) : 0;
+            const label = l.replace(/^OPTION:\s*/i, '').replace(/\(\d+\s*votes?\)\s*$/i, '').trim();
+            return { label, votes };
+          })
+          .filter((o) => o.label.length > 0);
+        const totalVotes = opts.reduce((s, o) => s + o.votes, 0);
+        if (q) {
+          polls.push({
+            question: q,
+            author: byId[uid].name,
+            date: m.dateKey,
+            total_votes: totalVotes,
+            options: opts.slice(0, 4),
+          });
+        }
       }
 
       if (m.wordCount >= 18 && !m.hasLink && !m.isPoll) {
@@ -407,15 +459,16 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
       }
 
       // Word frequencies (skip links & super short tokens)
-      const tokens = text
+      const rawTokens = text
         .toLowerCase()
         .replace(/https?:\/\/\S+/g, ' ')
         .replace(/[^a-z0-9'\s]/g, ' ')
-        .split(/\s+/);
+        .split(/\s+/)
+        .map((w) => w.replace(/^'+|'+$/g, ''))
+        .filter((w) => w.length > 0 && !/^\d+$/.test(w));
       const uMap = mWordFreq.get(uid)!;
-      for (const rawW of tokens) {
-        const w = rawW.replace(/^'+|'+$/g, '');
-        if (w.length < 3 || w.length > 22 || /^\d+$/.test(w) || STOPWORDS.has(w)) continue;
+      for (const w of rawTokens) {
+        if (w.length < 3 || w.length > 22 || STOPWORDS.has(w)) continue;
         globalWordFreq.set(w, (globalWordFreq.get(w) ?? 0) + 1);
         uMap.set(w, (uMap.get(w) ?? 0) + 1);
         let wm = globalWordTopMember.get(w);
@@ -424,6 +477,31 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
           globalWordTopMember.set(w, wm);
         }
         wm.set(uid, (wm.get(uid) ?? 0) + 1);
+      }
+      // True adjacent 2-word catchphrases (never stitch non-adjacent words across stripped stopwords)
+      if (!m.hasLink && !m.isPoll && rawTokens.length >= 2) {
+        const seenBigrams = new Set<string>();
+        for (let t = 0; t + 1 < rawTokens.length; t++) {
+          const w1 = rawTokens[t];
+          const w2 = rawTokens[t + 1];
+          if (w1 === w2 || w1.length < 2 || w2.length < 2 || w1.length > 16 || w2.length > 16) continue;
+          // At least one word must be a distinctive non-stopword (>=3 chars), and avoid weak dangling openers/closers
+          const w1Sig = w1.length >= 3 && !STOPWORDS.has(w1);
+          const w2Sig = w2.length >= 3 && !STOPWORDS.has(w2);
+          if (!w1Sig && !w2Sig) continue;
+          if (!w1Sig && /^(the|and|but|for|with|that|this|from|have|has|was|were|are|you|your|they|them|his|her|its|our|who|what|when|where|how|why|can|will|just|like|really|very)$/.test(w1)) continue;
+          if (!w2Sig && /^(the|and|but|for|with|that|this|from|have|has|was|were|are|you|your|they|them|his|her|its|our|who|what|when|where|how|why|can|will|just|like|really|very|to|of|in|on|at|is|it|a|an)$/.test(w2)) continue;
+          const bg = `${w1} ${w2}`;
+          if (seenBigrams.has(bg)) continue;
+          seenBigrams.add(bg);
+          bigramFreq.set(bg, (bigramFreq.get(bg) ?? 0) + 1);
+          let bm = bigramMember.get(bg);
+          if (!bm) {
+            bm = new Map();
+            bigramMember.set(bg, bm);
+          }
+          bm.set(uid, (bm.get(uid) ?? 0) + 1);
+        }
       }
 
       // Emojis
@@ -1249,9 +1327,25 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
   }
 
   // Chat quirks
-  const topBurster = roster
-    .map((r) => ({ id: r.id, name: r.name, max_burst: mMaxBurst.get(r.id) ?? 1, bursts: mBursts.get(r.id) ?? 0 }))
-    .sort((a, b) => b.bursts - a.bursts || b.max_burst - a.max_burst)[0];
+  const burstRanked = roster
+    .map((r) => {
+      const turns = Math.max(1, mTurns.get(r.id) ?? 1);
+      const avgPerTurn = Number(((r.messages ?? 0) / turns).toFixed(2));
+      return {
+        id: r.id,
+        name: r.name,
+        max_burst: mMaxBurst.get(r.id) ?? 1,
+        bursts: mBursts.get(r.id) ?? 0,
+        avg_per_turn: avgPerTurn,
+      };
+    })
+    .sort((a, b) => b.bursts - a.bursts || b.max_burst - a.max_burst);
+  const topBurster = burstRanked[0];
+  const longestStreaker = [...burstRanked].sort((a, b) => b.max_burst - a.max_burst)[0];
+  const topAvgTexter = [...burstRanked]
+    .filter((b) => (byId[b.id]?.messages ?? 0) >= 10)
+    .sort((a, b) => b.avg_per_turn - a.avg_per_turn)[0] ?? topBurster;
+
   let bestMono: ParsedMessage | null = null;
   for (const m of mLongest.values()) {
     if (!bestMono || m.wordCount > bestMono.wordCount) bestMono = m;
@@ -1259,6 +1353,105 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
   const topQuestioner = roster.reduce((a, b) => ((mQuestions.get(b.id) ?? 0) > (mQuestions.get(a.id) ?? 0) ? b : a), roster[0]);
   const topMediaKing = roster.reduce((a, b) => ((mMedia.get(b.id) ?? 0) > (mMedia.get(a.id) ?? 0) ? b : a), roster[0]);
   const topCaps = roster.reduce((a, b) => ((mCaps.get(b.id) ?? 0) > (mCaps.get(a.id) ?? 0) ? b : a), roster[0]);
+  const topEditor = roster
+    .map((r) => ({ id: r.id, name: r.name, count: mEdited.get(r.id) ?? 0 }))
+    .sort((a, b) => b.count - a.count)[0];
+
+  // Build catchphrases: prefer real repeated adjacent 2-word phrases (>=3 uses) with no overlapping words, fill with top words
+  const phraseEntries: Array<{ label: string; phrase: string; count: number; leader: string }> = [];
+  const usedWords = new Set<string>();
+  const sortedBigrams = Array.from(bigramFreq.entries())
+    .filter(([, count]) => count >= 3)
+    .sort((a, b) => b[1] - a[1]);
+  for (const [phrase, count] of sortedBigrams) {
+    if (phraseEntries.length >= 5) break;
+    const parts = phrase.split(' ');
+    if (parts.some((p) => p.length >= 3 && !STOPWORDS.has(p) && usedWords.has(p))) continue;
+    for (const p of parts) {
+      if (p.length >= 3 && !STOPWORDS.has(p)) usedWords.add(p);
+    }
+    const bm = bigramMember.get(phrase);
+    let topId = roster[0].id;
+    let topC = 0;
+    if (bm) {
+      for (const [uid, c] of bm.entries()) {
+        if (c > topC) {
+          topC = c;
+          topId = uid;
+        }
+      }
+    }
+    phraseEntries.push({ label: `"${phrase}"`, phrase, count, leader: byId[topId]?.name ?? topId });
+  }
+
+  const catchphrasesList = [...phraseEntries];
+  const usedLabels = new Set(catchphrasesList.map((c) => c.phrase.toLowerCase()));
+  for (const w of topWords) {
+    if (catchphrasesList.length >= 5) break;
+    if (usedLabels.has(w.word.toLowerCase()) || usedWords.has(w.word.toLowerCase())) continue;
+    usedLabels.add(w.word.toLowerCase());
+    usedWords.add(w.word.toLowerCase());
+    catchphrasesList.push({
+      label: `"${w.word}"`,
+      phrase: w.word,
+      count: w.count,
+      leader: w.top_user,
+    });
+  }
+
+  // Build real ratio battles (only include non-zero segments with crisp labels)
+  const ratioBattles: Array<{
+    label: string;
+    a_label: string;
+    a: number;
+    b_label: string;
+    b: number;
+    c_label?: string;
+    c?: number;
+  }> = [];
+  const laughSegs = [
+    { lbl: 'lmao', n: ratioLmao },
+    { lbl: 'lol', n: ratioLol },
+    { lbl: 'haha', n: ratioHaha },
+  ]
+    .filter((s) => s.n > 0)
+    .sort((a, b) => b.n - a.n);
+  if (laughSegs.length >= 2 && laughSegs.reduce((s, x) => s + x.n, 0) >= 4) {
+    ratioBattles.push({
+      label: 'How the chat laughs',
+      a_label: laughSegs[0].lbl,
+      a: laughSegs[0].n,
+      b_label: laughSegs[1].lbl,
+      b: laughSegs[1].n,
+      ...(laughSegs[2] ? { c_label: laughSegs[2].lbl, c: laughSegs[2].n } : {}),
+    });
+  }
+  if (ratioYes > 0 && ratioNo > 0 && ratioYes + ratioNo >= 4) {
+    ratioBattles.push({
+      label: 'Agree vs. Pushback',
+      a_label: 'yes',
+      a: ratioYes,
+      b_label: 'no',
+      b: ratioNo,
+    });
+  }
+  const broSegs = [
+    { lbl: 'bro', n: ratioBro },
+    { lbl: 'bruh', n: ratioBruh },
+    { lbl: 'dude', n: ratioDude },
+  ]
+    .filter((s) => s.n > 0)
+    .sort((a, b) => b.n - a.n);
+  if (broSegs.length >= 2 && broSegs.reduce((s, x) => s + x.n, 0) >= 4) {
+    ratioBattles.push({
+      label: 'Address of choice',
+      a_label: broSegs[0].lbl,
+      a: broSegs[0].n,
+      b_label: broSegs[1].lbl,
+      b: broSegs[1].n,
+      ...(broSegs[2] ? { c_label: broSegs[2].lbl, c: broSegs[2].n } : {}),
+    });
+  }
 
   push(
     'opening',
@@ -1266,7 +1459,11 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
     'chat_quirks',
     'How the group actually types',
     {
-      double_texter: topBurster,
+      double_texter: {
+        ...topAvgTexter,
+        longest_streak: longestStreaker.max_burst,
+        longest_streak_name: longestStreaker.name,
+      },
       monologue: bestMono
         ? {
             id: idMap.get(bestMono.sender)!,
@@ -1276,17 +1473,21 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
           }
         : null,
       micro_stats: {
+        question_only: questionOnlyCount,
+        edited_total: totalEdited,
+        top_editor: topEditor && topEditor.count > 0 ? topEditor.name : undefined,
+        top_editor_count: topEditor && topEditor.count > 0 ? topEditor.count : 0,
         questions: { id: topQuestioner.id, name: topQuestioner.name, count: mQuestions.get(topQuestioner.id) ?? 0 },
         media: { id: topMediaKing.id, name: topMediaKing.name, count: mMedia.get(topMediaKing.id) ?? 0 },
         caps: { id: topCaps.id, name: topCaps.name, count: mCaps.get(topCaps.id) ?? 0 },
       },
-      ratios: [],
-      catchphrases: topWords.slice(0, 4).map((w) => ({ phrase: w.word, count: w.count, leader: w.top_user })),
+      ratios: ratioBattles,
+      catchphrases: catchphrasesList,
     },
     {
       eyebrow: 'Texting habits',
       headline: 'How everyone actually types.',
-      body: [`${topBurster.name} hit a ${topBurster.max_burst}-message streak without waiting for a reply.`],
+      body: [`${longestStreaker.name} hit a ${longestStreaker.max_burst}-message streak without waiting for a reply.`],
     }
   );
 
@@ -1646,9 +1847,21 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
 
     // Ship of the year & Speed demons
     const speedRank = roster
-      .map((r) => ({ id: r.id, name: r.name, median_sec: Math.round(median(memberRespSecs.get(r.id) ?? [])) }))
-      .filter((x) => x.median_sec > 0)
-      .sort((a, b) => a.median_sec - b.median_sec);
+      .map((r) => {
+        const secs = memberRespSecs.get(r.id) ?? [];
+        const med = Math.round(median(secs));
+        const fastCount = secs.filter((s) => s <= 60).length;
+        const instantPct = secs.length ? Math.round((fastCount / secs.length) * 100) : 0;
+        return {
+          id: r.id,
+          name: r.name,
+          median_sec: med,
+          instant_pct: instantPct,
+          samples: secs.length,
+        };
+      })
+      .filter((x) => x.samples > 0)
+      .sort((a, b) => b.instant_pct - a.instant_pct || a.median_sec - b.median_sec);
     if (topPairs.length > 0 && speedRank.length >= 2) {
       push(
         'relationships',
@@ -1659,16 +1872,18 @@ export function analyzeChat(allMessages: ParsedMessage[], options: AnalyzeOption
           ships: topPairs.slice(0, 4).map((p) => ({
             a: p.a,
             b: p.b,
+            a_name: byId[p.a]?.name ?? p.a,
+            b_name: byId[p.b]?.name ?? p.b,
             count: p.count,
             mutual_pct: Math.round((Math.min(p.aToB, p.bToA) / Math.max(1, Math.max(p.aToB, p.bToA))) * 100),
           })),
-          speed_demons: speedRank.slice(0, 3),
+          speed_demons: speedRank.slice(0, 4),
           slowest: [...speedRank].reverse().slice(0, 3),
         },
         {
           eyebrow: 'Chemistry & reflexes',
           headline: 'Fastest thumbs in the chat.',
-          body: [`${speedRank[0].name} replies in a median of ${speedRank[0].median_sec}s.`],
+          body: [`${speedRank[0].name} replies under 60s ${speedRank[0].instant_pct}% of the time (median ${speedRank[0].median_sec}s).`],
         }
       );
     }
