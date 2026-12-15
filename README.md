@@ -2,6 +2,8 @@
 
 **Open-source, 100% private WhatsApp Group Chat Wrapped.**
 
+🔗 **Live Site:** https://lcarlxx.github.io/WhatsWrapped/
+
 Drop your exported WhatsApp `.txt` or `.zip` chat onto the page and unwrap your group's year — stats, rhythms, receipts, chat twins, interactive quizzes, and downloadable trading cards.
 
 > **Privacy First:** Everything parses and runs **100% locally in your browser** inside a Web Worker. Zero messages, names, or files are ever uploaded to a server.

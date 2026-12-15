@@ -167,12 +167,12 @@ export function UploadStudio({ reduced, onToggleReduced, onReady }: UploadStudio
           </button>
           <a
             className="btn ghost"
-            href="https://github.com"
+            href="https://github.com/lcarlxx/WhatsWrapped"
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Open Source on GitHub"
+            aria-label="WhatsWrapped on GitHub"
           >
-            Open Source
+            GitHub ↗
           </a>
         </div>
       </header>
